@@ -9,10 +9,14 @@ Subsetul de stiri (cel mult --max-items):
 
 Exemplu:
   python load.py --news MINDsmall_train/news.tsv MINDsmall_dev/news.tsv \
-                 --behaviors MINDsmall_train/behaviors.tsv --max-users 5000 --dry-run
+                 --behaviors MINDsmall_train/behaviors.tsv --max-users 2000 --dry-run
+
+Reluare dupa o eroare pe vizualizari (stirile sunt deja incarcate): adauga --skip-items.
+Vizualizarile deja incarcate sunt ignorate de Recombee (aceeasi tripleta user, stire, timp).
 """
 import argparse
 from collections import Counter
+from time import sleep
 
 import pandas as pd
 from recombee_api_client.api_requests import (
@@ -21,6 +25,7 @@ from recombee_api_client.api_requests import (
     Batch,
     SetItemValues,
 )
+from recombee_api_client.exceptions import ResponseException
 
 from common import (
     create_properties,
@@ -39,6 +44,8 @@ ITEM_PROPERTIES = {
 }
 COLD_START_ITEMS = 500   # locuri rezervate pentru stiri fara click-uri
 DEMO_STORY = "N24681"    # stirea cu Brexit din slide-ul cu cazul concret
+CHUNK_SIZE = 1000        # cereri per Batch; 10.000 a dat 502 Bad Gateway
+RETRIES = 4              # incercari la erori de server (5xx)
 
 
 def estimate_published(behaviors):
@@ -72,12 +79,25 @@ def choose_items(news, view_list, max_items):
 
 
 def send(client, requests, label):
-    # clientul Recombee imparte singur un Batch mare in bucati de 10.000
-    responses = client.send(Batch(requests))
-    failed = [r for r in responses if r["code"] >= 400 and r["code"] != 409]
-    print(f"{label}: {len(requests) - len(failed)}/{len(requests)} trimise cu succes")
+    """Trimite in bucati mici; la eroare de server (5xx) reincearca cu pauze."""
+    sent, failed = 0, []
+    for start in range(0, len(requests), CHUNK_SIZE):
+        chunk = requests[start:start + CHUNK_SIZE]
+        for attempt in range(RETRIES):
+            try:
+                responses = client.send(Batch(chunk))
+                break
+            except ResponseException as error:
+                if error.status_code < 500 or attempt == RETRIES - 1:
+                    raise
+                wait = 2 ** attempt
+                print(f"  {label}: eroare {error.status_code}, reincerc in {wait}s")
+                sleep(wait)
+        failed += [r for r in responses if r["code"] >= 400 and r["code"] != 409]  # 409 = exista deja
+        sent += len(chunk)
+        print(f"{label}: {sent}/{len(requests)}")
     if failed:
-        print(f"  primul esec: {failed[0]}")
+        print(f"  {len(failed)} esecuri, primul: {failed[0]}")
 
 
 def main():
@@ -88,6 +108,8 @@ def main():
     parser.add_argument("--max-users", type=int, default=5000, help="subset de utilizatori")
     parser.add_argument("--max-items", type=int, default=18000,
                         help="limita de stiri; planul gratuit Recombee are 20.000, restul e loc pentru Guardian")
+    parser.add_argument("--skip-items", action="store_true",
+                        help="stirile sunt deja incarcate; trimite doar vizualizarile")
     parser.add_argument("--dry-run", action="store_true", help="doar numara, nu trimite nimic")
     args = parser.parse_args()
 
@@ -124,7 +146,8 @@ def main():
 
     client = recombee_client()
     create_properties(client, [AddItemProperty(name, kind) for name, kind in ITEM_PROPERTIES.items()])
-    send(client, item_requests, "stiri")
+    if not args.skip_items:
+        send(client, item_requests, "stiri")
     send(client, view_requests, "vizualizari")
 
 
