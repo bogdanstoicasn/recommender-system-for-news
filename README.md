@@ -147,14 +147,14 @@ python3 test_app.py
 
 ```
 python3 load.py --news data/MINDsmall_train/news.tsv data/MINDsmall_dev/news.tsv \
-                --behaviors data/MINDsmall_train/behaviors.tsv --max-users 2000 --dry-run
+                --behaviors data/MINDsmall_train/behaviors.tsv --max-users 5000 --dry-run
 ```
 
 **3. Incarcarea in Recombee** (o singura data):
 
 ```
 python3 load.py --news data/MINDsmall_train/news.tsv data/MINDsmall_dev/news.tsv \
-                --behaviors data/MINDsmall_train/behaviors.tsv --max-users 2000
+                --behaviors data/MINDsmall_train/behaviors.tsv --max-users 5000
 ```
 
 Optiuni utile:
@@ -186,7 +186,7 @@ Deschideti http://127.0.0.1:5000. Ziua simulata se poate schimba cu `SIM_NOW=201
 
 ```
 python3 evaluate.py --train data/MINDsmall_train/behaviors.tsv \
-                    --dev data/MINDsmall_dev/behaviors.tsv --max-users 2000 --n 200
+                    --dev data/MINDsmall_dev/behaviors.tsv --max-users 5000 --n 2000
 ```
 
 **7. Guardian** (optional) - aduce stiri de azi si le recomanda ca stiri noi:
@@ -194,6 +194,8 @@ python3 evaluate.py --train data/MINDsmall_train/behaviors.tsv \
 ```
 python3 guardian.py --section sport --user U13740
 ```
+
+Total incarcat pe Recombee: 18000 stiri, 5000 utilizatori, 186667 vizualizari
 
 ## Flow-uri demonstrate
 
