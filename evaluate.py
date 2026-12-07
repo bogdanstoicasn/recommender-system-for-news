@@ -6,7 +6,8 @@ Pentru fiecare afisare:
 - Recombee ordoneaza stirile afisate.
 - Baseline ordoneaza stirile dupa popularitatea din train.
 
-Se evalueaza doar utilizatorii incarcati in Recombee.
+Se evalueaza doar utilizatorii incarcati in Recombee si articolele
+care exista in catalogul Recombee.
 Metrici: AUC si nDCG@10.
 
 Exemplu:
@@ -67,7 +68,7 @@ def ndcg_at_10(labels, scores):
 
 
 def recombee_scores(client, user, candidates):
-    """Ii cerem lui Recombee sa ordoneze exact stirile din afisare."""
+    """Returneaza scorurile doar pentru articolele returnate de Recombee."""
 
     ids = ", ".join(f'"{c}"' for c in candidates)
 
@@ -81,17 +82,10 @@ def recombee_scores(client, user, candidates):
         )
     )
 
-    rank = {
-        recomm["id"]: i
+    return {
+        recomm["id"]: -i
         for i, recomm in enumerate(response["recomms"])
     }
-
-    # Scor mai mare = pozitie mai buna.
-    # Stirile nereturnate primesc ultimul loc.
-    return [
-        -rank.get(c, len(candidates))
-        for c in candidates
-    ]
 
 
 def mean(values):
@@ -168,6 +162,10 @@ def main():
         "Cele mai citite": ([], [])
     }
 
+    total_candidates = 0
+    available_candidates = 0
+    impressions_with_candidates = 0
+
     # 6. Evaluam fiecare afisare.
     for index, row in enumerate(dev.itertuples(), start=1):
 
@@ -178,33 +176,73 @@ def main():
 
         candidates, labels = zip(*parsed)
 
+        total_candidates += len(candidates)
+
+        # Recombee returneaza doar articolele existente in catalog.
         recombee = recombee_scores(
             client,
             row.user_id,
             candidates
         )
 
+        # Pastram aceiasi candidati pentru ambele metode.
+        available = [
+            (candidate, label)
+            for candidate, label in zip(candidates, labels)
+            if candidate in recombee
+        ]
+
+        if not available:
+            continue
+
+        impressions_with_candidates += 1
+        available_candidates += len(available)
+
+        filtered_candidates, filtered_labels = zip(*available)
+
+        recombee_filtered = [
+            recombee[c]
+            for c in filtered_candidates
+        ]
+
         baseline = [
             popularity[c]
-            for c in candidates
+            for c in filtered_candidates
         ]
 
         for name, scores in [
-            ("Recombee", recombee),
+            ("Recombee", recombee_filtered),
             ("Cele mai citite", baseline)
         ]:
             results[name][0].append(
-                auc(labels, scores)
+                auc(filtered_labels, scores)
             )
 
             results[name][1].append(
-                ndcg_at_10(labels, scores)
+                ndcg_at_10(filtered_labels, scores)
             )
 
         if index % 100 == 0:
             print(f"Procesate: {index}/{len(dev)}")
 
     # 7. Afisam rezultatele.
+    print("\n========== ACOPERIRE ==========")
+
+    coverage = (
+        available_candidates / total_candidates * 100
+        if total_candidates else 0
+    )
+
+    print(
+        f"Candidati disponibili: "
+        f"{available_candidates}/{total_candidates} ({coverage:.2f}%)"
+    )
+
+    print(
+        f"Afisari cu candidati disponibili: "
+        f"{impressions_with_candidates}/{len(dev)}"
+    )
+
     print("\n========== REZULTATE ==========")
 
     for name, (aucs, ndcgs) in results.items():

@@ -195,7 +195,7 @@ python3 evaluate.py --train data/MINDsmall_train/behaviors.tsv \
 python3 guardian.py --section sport --user U13740
 ```
 
-Total incarcat pe Recombee: 18000 stiri, 5000 utilizatori, 186667 vizualizari
+Total incarcat pe Recombee: 17500 stiri, 5000 utilizatori, 186167 vizualizari
 
 ## Flow-uri demonstrate
 
