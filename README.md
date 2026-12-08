@@ -61,7 +61,7 @@ top-azi(categorii, azi):
 **Cate date incarcam in Recombee.** Planul gratuit are sub 20.000 de iteme in catalog (conform paginii de preturi), deci incarcam un subset. In rularea noastra:
 
 ```
-15405 stiri, 2000 utilizatori, 80852 vizualizari
+17500 stiri, 5000 utilizatori, 186167 vizualizari
 ```
 
 **Cazuri particulare din date:**

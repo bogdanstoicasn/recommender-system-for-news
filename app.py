@@ -1,11 +1,11 @@
-"""Site demo SR Stiri: login, alegerea categoriilor, recomandari per utilizator.
+"""SR Stiri demo site: login, category selection, and user-specific recommendations.
 
-Login doar cu nume (fara parola): e un demo, nu un site public.
-Tokenul Recombee ramane pe server; browserul vede doar paginile.
+Login uses only a username (no password): this is a demo, not a public website.
+The Recombee token stays on the server; the browser only sees the pages.
 
-Rulare:
+Running:
   export RECOMBEE_DB=... RECOMBEE_TOKEN=... RECOMBEE_REGION=EU_WEST
-  flask --app app run        # apoi deschide http://127.0.0.1:5000
+  flask --app app run        # then open http://127.0.0.1:5000
 """
 import os
 import re
@@ -25,7 +25,7 @@ CATEGORIES = {
     "lifestyle": "Lifestyle", "travel": "Calatorii", "health": "Sanatate", "autos": "Auto",
     "entertainment": "Divertisment", "movies": "Filme", "music": "Muzica", "tv": "TV", "weather": "Vreme",
 }
-USERNAME = re.compile(r"^[A-Za-z0-9_-]{1,40}$")  # si format valid de ID in Recombee
+USERNAME = re.compile(r"^[A-Za-z0-9_-]{1,40}$")  # valid format ID Recombee
 NOW = simulated_now(os.environ.get("SIM_NOW", "2019-11-15"))
 
 app = Flask(__name__)
@@ -34,19 +34,84 @@ app.secret_key = os.environ.get("FLASK_SECRET") or os.urandom(16)
 
 @cache
 def api():
+    """Creates the Recombee client and registers user properties (only once)."""
     client = recombee_client()
-    create_properties(client, [AddUserProperty("categories", "set")])
+    create_properties(client, [
+        AddUserProperty("categories", "set"),
+        *[AddUserProperty(f"clicks_{category}", "int") for category in CATEGORIES],
+    ])
     return client
 
 
 def user_categories(user):
-    """None = utilizator necunoscut in Recombee (trebuie onboarding)."""
+    """Returns the user's selected categories and initializes missing click counters.
+    Returns None if the user does not exist in Recombee.
+    """
     try:
-        return api().send(GetUserValues(user)).get("categories") or []
+        values = api().send(GetUserValues(user))
+        missing = {
+            f"clicks_{category}": 0
+            for category in CATEGORIES
+            if values.get(f"clicks_{category}") is None
+        }
+        if missing:
+            api().send(SetUserValues(user, missing))
+        return values.get("categories") or []
     except ResponseException as error:
         if error.status_code == 404:
             return None
         raise
+
+def record_category_click(user, category):
+    """Increments the user's click counter for the category of an opened article."""
+    if category not in CATEGORIES:
+        return
+
+    prop = f"clicks_{category}"
+    values = api().send(GetUserValues(user))
+    clicks = values.get(prop) or 0
+    api().send(SetUserValues(user, {prop: clicks + 1}))
+
+def category_booster():
+    """Builds Recombee rules that boost articles from categories the user clicks frequently."""
+    rules = []
+    for category in CATEGORIES:
+        clicks = f'context_user["clicks_{category}"]'
+        rules.append(
+            f'if \'category\' == "{category}" then '
+            f'(if {clicks} >= 5 then 2 '
+            f'else (if {clicks} >= 3 then 1.7 '
+            f'else (if {clicks} >= 1 then 1.4 else 1)))'
+        )
+    return " else ".join(rules) + " else 1"
+
+def diversify_recommendations(recomms, limit=10, max_per_category=3):
+    """Selects recommendations while limiting each category to a maximum number of articles.
+    Fills remaining positions with deferred recommendations if necessary.
+    """
+    selected = []
+    deferred = []
+    counts = {}
+
+    for recomm in recomms:
+        category = recomm.get("values", {}).get("category")
+
+        if counts.get(category, 0) < max_per_category:
+            selected.append(recomm)
+            counts[category] = counts.get(category, 0) + 1
+        else:
+            deferred.append(recomm)
+
+        if len(selected) == limit:
+            return selected
+
+    # If there aren't enough different categories, fill remaining places.
+    for recomm in deferred:
+        selected.append(recomm)
+        if len(selected) == limit:
+            break
+
+    return selected
 
 
 app.jinja_loader = DictLoader({
@@ -63,7 +128,7 @@ app.jinja_loader = DictLoader({
  .error{color:#A3352A}
 </style></head><body>
 <header><h1><a href="{{ url_for('home') }}" style="color:inherit;text-decoration:none">SR Stiri</a></h1>
-{% if session.user %}<p>{{ session.user }} · <a href="{{ url_for('logout') }}">Iesire</a></p>{% endif %}</header>
+{% if session.user %}<p>{{ session.user }} · <a href="{{ url_for('onboarding') }}">Categorii</a> · <a href="{{ url_for('logout') }}">Iesire</a></p>{% endif %}</header>
 {% block body %}{% endblock %}
 </body></html>""",
     "list.html": """{% for r in recomms %}<div class="card"><div class="cat">{{ labels.get(r['values'].get('category'), r['values'].get('category')) }}</div>
@@ -78,7 +143,7 @@ app.jinja_loader = DictLoader({
 <p>Nume nou = cont nou. Poti intra si ca un cititor din MIND, de ex. U13740.</p>{% endblock %}""",
     "onboarding.html": """{% extends "base.html" %}{% block body %}
 <h2>Ce te intereseaza?</h2><form method="post"><fieldset><legend>Alege 2-3 categorii</legend>
-{% for key, label in labels.items() %}<label><input type="checkbox" name="categories" value="{{ key }}"> {{ label }}</label><br>{% endfor %}
+{% for key, label in labels.items() %}<label><input type="checkbox" name="categories" value="{{ key }}"{% if key in selected %} checked{% endif %}> {{ label }}</label><br>{% endfor %}
 </fieldset>{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}<button>Gata</button></form>{% endblock %}""",
     "home.html": """{% extends "base.html" %}{% block body %}
 <h2>Top azi in categoriile tale</h2>{% with recomms=top %}{% include "list.html" %}{% endwith %}
@@ -93,6 +158,7 @@ app.jinja_loader = DictLoader({
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
+    """Handles login and validates the username before saving it in the session."""
     error = None
     if request.method == "POST":
         username = request.form.get("username", "").strip()
@@ -105,45 +171,62 @@ def login():
 
 @app.route("/logout")
 def logout():
+    """Ends the current session and redirects the user to the login page."""
     session.clear()
     return redirect(url_for("login"))
 
 
 @app.route("/onboarding", methods=["GET", "POST"])
 def onboarding():
+    """Displays the category selection page and saves the user's chosen interests."""
     if "user" not in session:
         return redirect(url_for("login"))
     error = None
     if request.method == "POST":
-        chosen = [c for c in request.form.getlist("categories") if c in CATEGORIES]  # doar valori cunoscute
+        chosen = [c for c in request.form.getlist("categories") if c in CATEGORIES]  # known values
         if chosen:
             api().send(SetUserValues(session["user"], {"categories": chosen}, cascade_create=True))
             return redirect(url_for("home"))
         error = "Alege cel putin o categorie."
-    return render_template_string('{% include "onboarding.html" %}', labels=CATEGORIES, error=error)
+    selected = user_categories(session["user"]) or []  # choices in the moment
+    return render_template_string('{% include "onboarding.html" %}', labels=CATEGORIES, error=error, selected=selected)
 
 
 @app.route("/")
 def home():
+    """Displays personalized recommendations and the top articles from selected categories."""
     if "user" not in session:
         return redirect(url_for("login"))
+
     user = session["user"]
     categories = user_categories(user)
+
     if categories is None:
         return redirect(url_for("onboarding"))
-    top = api().send(top_today_request(user, categories or list(CATEGORIES), NOW))
-    personal = api().send(RecommendItemsToUser(user, 10, scenario="pentru-tine", return_properties=True))
-    return render_template_string('{% include "home.html" %}', labels=CATEGORIES,
-                                  top=top["recomms"], personal=personal["recomms"])
 
+    top = api().send(top_today_request(user, categories or list(CATEGORIES), NOW))
+
+    personal = api().send(RecommendItemsToUser(
+        user, 50,
+        scenario="pentru-tine",
+        booster=category_booster(),
+        return_properties=True
+    ))
+
+    personal = diversify_recommendations(personal["recomms"], limit=10, max_per_category=3)
+
+    return render_template_string('{% include "home.html" %}', labels=CATEGORIES,
+                                  top=top["recomms"], personal=personal)
 
 @app.route("/stire/<item_id>")
 def story(item_id):
+    """Displays an article, records the user's click and recommends similar articles."""
     if "user" not in session:
         return redirect(url_for("login"))
     user = session["user"]
     item = api().send(GetItemValues(item_id))
-    api().send(AddDetailView(user, item_id, cascade_create=True))  # click -> Recombee invata pe loc
+    api().send(AddDetailView(user, item_id, cascade_create=True))  # click -> Recombee learns
+    record_category_click(user, item.get("category"))
     similar = api().send(RecommendItemsToItem(item_id, user, 5, scenario="stiri-similare", return_properties=True))
     return render_template_string('{% include "story.html" %}', labels=CATEGORIES,
                                   item=item, similar=similar["recomms"])

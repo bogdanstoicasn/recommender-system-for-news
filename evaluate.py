@@ -1,16 +1,15 @@
-
 """
-Evaluare pe afisarile din dev: Recombee vs. 'cele mai citite' (baseline).
+Evaluation on dev impressions: Recombee vs. "most popular" (baseline).
 
-Pentru fiecare afisare:
-- Recombee ordoneaza stirile afisate.
-- Baseline ordoneaza stirile dupa popularitatea din train.
+For each impression:
+- Recombee ranks the displayed news articles.
+- The baseline ranks the news articles by their popularity in train.
 
-Se evalueaza doar utilizatorii incarcati in Recombee si articolele
-care exista in catalogul Recombee.
-Metrici: AUC si nDCG@10.
+Only users loaded into Recombee and articles
+that exist in the Recombee catalog are evaluated.
+Metrics: AUC and nDCG@10.
 
-Exemplu:
+Example:
 python evaluate.py --train MINDsmall_train/behaviors.tsv \
                    --dev MINDsmall_dev/behaviors.tsv \
                    --max-users 2000 --n 1000
@@ -26,7 +25,7 @@ from common import parse_impressions, read_behaviors, recombee_client
 
 
 def auc(labels, scores):
-    """Probabilitatea ca o stire cu click sa fie peste una ignorata."""
+    """Calculates the probability that a clicked article ranks above an ignored one."""
 
     pos = [s for label, s in zip(labels, scores) if label]
     neg = [s for label, s in zip(labels, scores) if not label]
@@ -44,7 +43,7 @@ def auc(labels, scores):
 
 
 def ndcg_at_10(labels, scores):
-    """Calculeaza nDCG pentru primele 10 stiri."""
+    """Calculates nDCG for the top 10 news articles."""
 
     ranked = [
         label
@@ -68,7 +67,7 @@ def ndcg_at_10(labels, scores):
 
 
 def recombee_scores(client, user, candidates):
-    """Returneaza scorurile doar pentru articolele returnate de Recombee."""
+    """Returns scores only for articles returned by Recombee."""
 
     ids = ", ".join(f'"{c}"' for c in candidates)
 
@@ -89,7 +88,7 @@ def recombee_scores(client, user, candidates):
 
 
 def mean(values):
-    """Media valorilor valide."""
+    """Calculates the mean of valid values."""
 
     values = [v for v in values if v is not None]
 
@@ -97,6 +96,7 @@ def mean(values):
 
 
 def main():
+    """Loads the data, evaluates both recommendation methods, and prints the results."""
     parser = argparse.ArgumentParser()
 
     parser.add_argument("--train", required=True)
@@ -106,22 +106,22 @@ def main():
         "--max-users",
         type=int,
         default=2000,
-        help="numarul de utilizatori incarcati in Recombee"
+        help="number of users loaded into Recombee"
     )
 
     parser.add_argument(
         "--n",
         type=int,
         default=200,
-        help="cate afisari din dev evaluam"
+        help="number of dev impressions to evaluate"
     )
 
     args = parser.parse_args()
 
-    # 1. Citim datele de train.
+    # 1. Read the training data.
     train_all = read_behaviors(args.train)
 
-    # 2. Selectam exact aceiasi utilizatori ca in load.py.
+    # 2. Select exactly the same users as in load.py.
     loaded_users = set(
         train_all["user_id"]
         .drop_duplicates()
@@ -132,7 +132,7 @@ def main():
         train_all["user_id"].isin(loaded_users)
     ]
 
-    # 3. Popularitatea se calculeaza doar pe utilizatorii incarcati.
+    # 3. Calculate popularity using only the loaded users.
     popularity = Counter(
         news_id
         for imp in train["impressions"]
@@ -140,33 +140,33 @@ def main():
         if clicked
     )
 
-    # 4. Citim dev si pastram doar utilizatorii incarcati.
+    # 4. Read dev and keep only the loaded users.
     dev = read_behaviors(args.dev)
 
     dev = dev[
         dev["user_id"].isin(loaded_users)
     ].head(args.n)
 
-    print(f"Utilizatori incarcati: {len(loaded_users)}")
-    print(f"Afisari eligibile in dev: {len(dev)}")
+    print(f"Loaded users: {len(loaded_users)}")
+    print(f"Eligible dev impressions: {len(dev)}")
 
     if dev.empty:
-        print("Nu exista afisari pentru utilizatorii selectati.")
+        print("No impressions found for the selected users.")
         return
 
-    # 5. Conectare la Recombee.
+    # 5. Connect to Recombee.
     client = recombee_client()
 
     results = {
         "Recombee": ([], []),
-        "Cele mai citite": ([], [])
+        "Most popular": ([], [])
     }
 
     total_candidates = 0
     available_candidates = 0
     impressions_with_candidates = 0
 
-    # 6. Evaluam fiecare afisare.
+    # 6. Evaluate each impression.
     for index, row in enumerate(dev.itertuples(), start=1):
 
         parsed = parse_impressions(row.impressions)
@@ -178,14 +178,14 @@ def main():
 
         total_candidates += len(candidates)
 
-        # Recombee returneaza doar articolele existente in catalog.
+        # Recombee returns only articles that exist in its catalog.
         recombee = recombee_scores(
             client,
             row.user_id,
             candidates
         )
 
-        # Pastram aceiasi candidati pentru ambele metode.
+        # Keep the same candidates for both methods.
         available = [
             (candidate, label)
             for candidate, label in zip(candidates, labels)
@@ -212,7 +212,7 @@ def main():
 
         for name, scores in [
             ("Recombee", recombee_filtered),
-            ("Cele mai citite", baseline)
+            ("Most popular", baseline)
         ]:
             results[name][0].append(
                 auc(filtered_labels, scores)
@@ -223,10 +223,10 @@ def main():
             )
 
         if index % 100 == 0:
-            print(f"Procesate: {index}/{len(dev)}")
+            print(f"Processed: {index}/{len(dev)}")
 
-    # 7. Afisam rezultatele.
-    print("\n========== ACOPERIRE ==========")
+    # 7. Display the results.
+    print("\n========== COVERAGE ==========")
 
     coverage = (
         available_candidates / total_candidates * 100
@@ -234,16 +234,16 @@ def main():
     )
 
     print(
-        f"Candidati disponibili: "
+        f"Available candidates: "
         f"{available_candidates}/{total_candidates} ({coverage:.2f}%)"
     )
 
     print(
-        f"Afisari cu candidati disponibili: "
+        f"Impressions with available candidates: "
         f"{impressions_with_candidates}/{len(dev)}"
     )
 
-    print("\n========== REZULTATE ==========")
+    print("\n========== RESULTS ==========")
 
     for name, (aucs, ndcgs) in results.items():
         print(
