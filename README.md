@@ -24,7 +24,9 @@ Recombee combina singur mai multe metode: ce au citit cititorii asemanatori (col
 2. **ce cerem** (utilizator -> stiri, stire -> stiri similare);
 3. **ce reguli punem** (filtre si logica din scenariile Recombee).
 
-Prospetimea (cat de noua e stirea) o folosim doar in "Top azi", ca filtru pe data publicarii. Nu am configurat altceva pentru ea.
+Pentru "Pentru tine", folosim si un booster bazat pe click-urile utilizatorului pe categorii:
+factorul este 1 daca nu a dat click in categorie, 1.4 pentru 1-2 click-uri, 1.7 pentru 3-4 si 2 pentru cel putin 5.
+Dupa recomandare, lista este diversificata: maximum 3 stiri din aceeasi categorie. Prospetimea (cat de noua e stirea) o folosim doar in "Top azi", ca filtru pe data publicarii.
 
 Pseudocod:
 
@@ -35,7 +37,8 @@ incarcare (load.py):
     # afisarile ignorate (-0) NU se trimit, raman pentru evaluare
 
 pentru-tine(utilizator):
-    return Recombee.RecommendItemsToUser(utilizator, 10)
+    recomandari = Recombee.RecommendItemsToUser(utilizator, 50, booster = category_booster())
+    return primele 10, cu maximum 3 stiri din aceeasi categorie
 
 stiri-similare(stire, utilizator):
     return Recombee.RecommendItemsToItem(stire, utilizator, 5)
@@ -79,6 +82,7 @@ Ce retinem despre un utilizator si unde:
 |---|---|---|
 | ID-ul utilizatorului | numele de la login, sau un ID din MIND (ex. `U13740`) | Recombee (user) |
 | Categorii preferate | alese la onboarding, proprietatea `categories` (set) | Recombee (`SetUserValues`) |
+| Click-uri pe categorii | contoare `clicks_<categorie>`, incrementate la accesarea unei stiri | Recombee (`SetUserValues`) |
 | Stirile citite | fiecare click = o vizualizare cu timestamp (`AddDetailView`) | Recombee |
 
 Site-ul nu salveaza nimic local. In cookie-ul de sesiune Flask ramane doar numele utilizatorului. Login-ul nu are parola, e doar pentru demo.
@@ -222,7 +226,7 @@ A citit despre seria Yankees - Astros din ALCS, necrologuri de oameni celebri (R
 
 - **Utilizator nou:** categorii alese la onboarding, apoi "Top azi" (popular + filtre), iar dupa fiecare click Recombee il cunoaste mai bine.
 - **Stire noua:** recomandata dupa continut (categorie, text), ca in Flow 3.
-- **Long tail:** incarcam toate stirile clicuite cel putin o data de cei 2.000 de utilizatori (aprox. 14.900), deci si stirile rar clicuite sunt in catalog, plus 499 de stiri fara click-uri si `N24681`, pentru demo-ul de cold start. Limita de 20.000 de iteme nu a taiat nicio stire clicuita; ce am limitat a fost numarul de utilizatori (2.000), din cauza limitei de vizualizari. Stirile ramase in afara catalogului (aprox. 49.800) sunt cele pe care nu a dat click niciunul dintre ei.
+- **Long tail:** incarcam toate stirile clicuite cel putin o data de cei 5.000 de utilizatori, deci si stirile rar clicuite sunt in catalog, plus stiri fara click-uri si `N24681`, pentru demo-ul de cold start. Limita de 20.000 de iteme nu a taiat nicio stire clicuita; ce am limitat a fost numarul de utilizatori (5.000), din cauza limitei de vizualizari.
 
 ## Testare
 
