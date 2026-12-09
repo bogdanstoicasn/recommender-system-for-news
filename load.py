@@ -1,7 +1,7 @@
 """
 Loads MIND-small into Recombee as a subset that fits the free plan.
 
-News articles become items with a category, title, and publication date.
+News articles become items with a category, title, abstract, and publication date.
 Clicks from train become views (AddDetailView). Dev is kept for evaluation.
 
 News subset (up to --max-items):
@@ -40,6 +40,7 @@ ITEM_PROPERTIES = {
     "category": "string",
     "subcategory": "string",
     "title": "string",
+    "abstract": "string",
     "title_ro": "string",
     "published": "timestamp",
 }
@@ -132,14 +133,20 @@ def main():
 
     item_requests = []
     for row in news.itertuples():
-        values = {"category": row.category, "subcategory": row.subcategory, "title": row.title}
+        values = {
+            "category": row.category,
+            "subcategory": row.subcategory,
+            "title": row.title,
+            "abstract": row.abstract if isinstance(row.abstract, str) else "",
+        }
         if row.id in title_ro:
             values["title_ro"] = title_ro[row.id]
         if row.id in published:
             values["published"] = int(published[row.id].timestamp())
         item_requests.append(SetItemValues(row.id, values, cascade_create=True))
+
     # only clicks on the selected news articles; otherwise cascade_create would also create the excluded articles in Recombee
-    view_requests = [AddDetailView(user, news_id, timestamp=int(time.timestamp()), cascade_create=True)
+    view_requests = [AddDetailView(user, news_id, timestamp=int(time.time()), cascade_create=True)
                      for user, news_id, time in view_list if news_id in keep]
 
     print(f"{len(item_requests)} news articles, {len(users)} users, {len(view_requests)} views")
