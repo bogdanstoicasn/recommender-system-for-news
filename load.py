@@ -146,8 +146,8 @@ def main():
         item_requests.append(SetItemValues(row.id, values, cascade_create=True))
 
     # only clicks on the selected news articles; otherwise cascade_create would also create the excluded articles in Recombee
-    view_requests = [AddDetailView(user, news_id, timestamp=int(time.time()), cascade_create=True)
-                     for user, news_id, time in view_list if news_id in keep]
+    view_requests = [AddDetailView(user, news_id, timestamp=int(time.timestamp()), cascade_create=True)
+                 for user, news_id, time in view_list if news_id in keep]
 
     print(f"{len(item_requests)} news articles, {len(users)} users, {len(view_requests)} views")
     if args.dry_run:
