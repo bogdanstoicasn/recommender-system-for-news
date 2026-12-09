@@ -43,9 +43,12 @@ pentru-tine(utilizator):
 stiri-similare(stire, utilizator):
     return Recombee.RecommendItemsToItem(stire, utilizator, 5)
 
-top-azi(categorii, azi):
-    filtru = categoria IN categorii SI published IN [azi - 24h, azi]
-    return Recombee.RecommendItemsToUser(utilizator_nou, 10, logica = popular, filtru)
+top-azi(categorii, azi_real, azi_simulat):
+    1. filtru = categoria IN categorii SI published IN ultimele 24h reale
+    2. cat timp sunt mai putin de 10 stiri: aceeasi cerere pentru ziua simulata
+       (14 nov 2019), apoi 13 nov, 12 nov, ... pana la 9 nov
+    3. daca tot sunt putine: doar filtrul pe categorii, fara data
+    return Recombee.RecommendItemsToUser(utilizator, 10, logica = popular, filtru)
 ```
 
 ## Date

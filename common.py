@@ -30,10 +30,28 @@ def parse_impressions(impressions):
     """Converts impression strings into (news_id, click) pairs, e.g. 'N4-1 N34-0' -> [('N4', 1), ('N34', 0)]."""
     return [(token[:-2], int(token[-1])) for token in impressions.split()]
 
+class FallbackClient(RecombeeClient):
+    """RecombeeClient: if a request has `fallbacks` and the list is too short, fill it from them."""
+
+    def send(self, request, *args, **kwargs):
+        response = super().send(request, *args, **kwargs)
+        fallbacks = getattr(request, "fallbacks", None)
+        if not fallbacks:
+            return response
+        recomms = list(response["recomms"])
+        seen = {r["id"] for r in recomms}
+        for fallback in fallbacks:
+            if len(recomms) >= request.wanted:
+                break
+            for recomm in super().send(fallback, *args, **kwargs)["recomms"]:
+                if recomm["id"] not in seen:
+                    seen.add(recomm["id"])
+                    recomms.append(recomm)
+        return {**response, "recomms": recomms[:request.wanted]}
 
 def recombee_client():
     """Creates a Recombee client using the connection settings from environment variables."""
-    return RecombeeClient(
+    return FallbackClient(
         os.environ["RECOMBEE_DB"],
         os.environ["RECOMBEE_TOKEN"],
         region=Region[os.environ.get("RECOMBEE_REGION", "EU_WEST")],
@@ -55,11 +73,29 @@ def simulated_now(text):
     return datetime.fromisoformat(text).replace(tzinfo=timezone.utc)
 
 
-def top_today_request(user_id, categories, now, count=10):
-    """Builds a request for the most popular news from the selected categories in the last 24 hours."""
+def top_today_filter(categories, window=None):
+    """Category filter, plus a published-date window (start, end) if one is given."""
     quoted = ", ".join(f'"{c}"' for c in categories)
-    reql = (f"'category' in {{{quoted}}}"
-            f" and 'published' >= {int((now - timedelta(days=1)).timestamp())}"
-            f" and 'published' <= {int(now.timestamp())}")
-    return RecommendItemsToUser(user_id, count, scenario="top-azi", cascade_create=True, return_properties=True,
-                                logic=Logic(name="recombee:popular"), filter=reql)
+    reql = f"'category' in {{{quoted}}}"
+    if window:
+        start, end = window
+        reql += f" and 'published' >= {int(start.timestamp())} and 'published' <= {int(end.timestamp())}"
+    return reql
+
+
+def top_today_request(user_id, categories, now, count=10, days_back=6):
+    """Top azi, in date order: today's real news first, then the simulated day `now` and the days before it,
+    one day at a time, until there are `count` stories. Last resort: all dates."""
+    real_now = datetime.now(timezone.utc)
+    day = timedelta(days=1)
+
+    def build(window):
+        return RecommendItemsToUser(user_id, count, scenario="top-azi", cascade_create=True,
+                                    return_properties=True, logic=Logic(name="recombee:popular"),
+                                    filter=top_today_filter(categories, window))
+
+    request = build((real_now - day, real_now))
+    request.wanted = count
+    request.fallbacks = [build((now - (i + 1) * day, now - i * day)) for i in range(days_back)]
+    request.fallbacks.append(build(None))
+    return request
