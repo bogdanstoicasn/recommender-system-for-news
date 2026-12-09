@@ -18,7 +18,7 @@ from recombee_api_client.api_requests import (
     RecommendItemsToItem, RecommendItemsToUser, SetUserValues)
 from recombee_api_client.exceptions import ResponseException
 
-from common import create_properties, recombee_client, simulated_now, top_today_request
+from common import create_properties, read_news, recombee_client, simulated_now, top_today_request
 
 CATEGORIES = {
     "news": "Stiri generale", "sports": "Sport", "finance": "Finante", "foodanddrink": "Mancare",
@@ -27,6 +27,8 @@ CATEGORIES = {
 }
 USERNAME = re.compile(r"^[A-Za-z0-9_-]{1,40}$")  # valid format ID Recombee
 NOW = simulated_now(os.environ.get("SIM_NOW", "2019-11-15"))
+NEWS_FILES = os.environ.get("NEWS_FILES", os.pathsep.join(
+    ["data/MINDsmall_train/news.tsv", "data/MINDsmall_dev/news.tsv"])).split(os.pathsep)
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET") or os.urandom(16)
@@ -41,6 +43,19 @@ def api():
         *[AddUserProperty(f"clicks_{category}", "int") for category in CATEGORIES],
     ])
     return client
+
+
+@cache
+def local_news():
+    """Maps news id -> {"abstract": ...}, read from the local MIND files. Display only: nothing goes to Recombee."""
+    details = {}
+    for path in NEWS_FILES:
+        if not os.path.exists(path):
+            continue
+        for row in read_news(path).itertuples():
+            # about 5% of the articles have no abstract: pandas gives NaN, which is not a string
+            details.setdefault(row.id, {"abstract": row.abstract if isinstance(row.abstract, str) else ""})
+    return details
 
 
 def user_categories(user):
@@ -123,7 +138,9 @@ app.jinja_loader = DictLoader({
  header{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #1B1F24;margin-bottom:24px}
  h1{font-family:Georgia,serif} a{color:#1F5F8B}
  .card{background:#fff;border:1px solid #DDD9CF;border-radius:10px;padding:12px 16px;margin:8px 0}
+ .card a{font-weight:600;text-decoration:none} .card a:hover{text-decoration:underline}
  .cat{font-size:13px;color:#A3352A;text-transform:uppercase;letter-spacing:1px}
+ .abs{margin:6px 0 0;color:#4A4F57;font-size:14px}
  button{background:#1B1F24;color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:16px;cursor:pointer}
  .error{color:#A3352A}
 </style></head><body>
@@ -132,7 +149,8 @@ app.jinja_loader = DictLoader({
 {% block body %}{% endblock %}
 </body></html>""",
     "list.html": """{% for r in recomms %}<div class="card"><div class="cat">{{ labels.get(r['values'].get('category'), r['values'].get('category')) }}</div>
-<a href="{{ url_for('story', item_id=r['id']) }}">{{ r['values'].get('title_ro') or r['values'].get('title') }}</a></div>
+<a href="{{ url_for('story', item_id=r['id']) }}">{{ r['values'].get('title_ro') or r['values'].get('title') }}</a>
+{% set abstract = details.get(r['id'], {}).get('abstract', '') %}{% if abstract %}<p class="abs">{{ abstract[:150] }}{% if abstract|length > 150 %}...{% endif %}</p>{% endif %}</div>
 {% else %}<p>Nimic de recomandat inca.</p>{% endfor %}""",
     "login.html": """{% extends "base.html" %}{% block body %}
 <h2>Intra in cont</h2>
@@ -151,6 +169,7 @@ app.jinja_loader = DictLoader({
     "story.html": """{% extends "base.html" %}{% block body %}
 <div class="cat">{{ labels.get(item.get('category'), item.get('category')) }}</div>
 <h2>{{ item.get('title_ro') or item.get('title') }}</h2>
+{% if abstract %}<p>{{ abstract }}</p>{% endif %}
 <p><a href="{{ url_for('home') }}">Inapoi</a> · click-ul a fost trimis in Recombee</p>
 <h2>Stiri similare</h2>{% with recomms=similar %}{% include "list.html" %}{% endwith %}{% endblock %}""",
 })
@@ -215,7 +234,7 @@ def home():
 
     personal = diversify_recommendations(personal["recomms"], limit=10, max_per_category=3)
 
-    return render_template_string('{% include "home.html" %}', labels=CATEGORIES,
+    return render_template_string('{% include "home.html" %}', labels=CATEGORIES, details=local_news(),
                                   top=top["recomms"], personal=personal)
 
 @app.route("/stire/<item_id>")
@@ -228,8 +247,10 @@ def story(item_id):
     api().send(AddDetailView(user, item_id, cascade_create=True))  # click -> Recombee learns
     record_category_click(user, item.get("category"))
     similar = api().send(RecommendItemsToItem(item_id, user, 5, scenario="stiri-similare", return_properties=True))
-    return render_template_string('{% include "story.html" %}', labels=CATEGORIES,
-                                  item=item, similar=similar["recomms"])
+    details = local_news()
+    return render_template_string('{% include "story.html" %}', labels=CATEGORIES, item=item,
+                                  similar=similar["recomms"], details=details,
+                                  abstract=details.get(item_id, {}).get("abstract", ""))
 
 
 if __name__ == "__main__":
